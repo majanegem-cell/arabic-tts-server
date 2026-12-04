@@ -19,7 +19,7 @@ VOICE_MAP = {
     "jo_female": "ar-JO-SanaNeural",
 
     # الفلسطيني
-    "ps_male": "ar-PS-AmerNeural",
+    "ps_male": "ar-JO-TaimNeural",
     "ps_female": "ar-PS-FarahNeural",
 
     # السوري
@@ -74,6 +74,7 @@ VOICE_MAP = {
     "dz_male": "ar-DZ-IsmaelNeural",
     "dz_female": "ar-DZ-AminaNeural",
 }
+
 
 @app.get("/speak")
 async def speak(
