@@ -7,12 +7,72 @@ from fastapi.responses import StreamingResponse
 app = FastAPI()
 
 VOICE_MAP = {
+    # الافتراضي والسعودي
     "ar": "ar-SA-HamedNeural",
     "male": "ar-SA-HamedNeural",
     "female": "ar-SA-ZariyahNeural",
+    "sa_male": "ar-SA-HamedNeural",
+    "sa_female": "ar-SA-ZariyahNeural",
+
+    # الأردني
+    "jo_male": "ar-JO-TaimNeural",
+    "jo_female": "ar-JO-SanaNeural",
+
+    # الفلسطيني
+    "ps_male": "ar-PS-AmerNeural",
+    "ps_female": "ar-PS-FarahNeural",
+
+    # السوري
+    "sy_male": "ar-SY-LaithNeural",
+    "sy_female": "ar-SY-AmanyNeural",
+
+    # اللبناني
+    "lb_male": "ar-LB-RamiNeural",
+    "lb_female": "ar-LB-LaylaNeural",
+
+    # العراقي
+    "iq_male": "ar-IQ-BasselNeural",
+    "iq_female": "ar-IQ-RanaNeural",
+
+    # المصري
     "eg_male": "ar-EG-ShakirNeural",
     "eg_female": "ar-EG-SalmaNeural",
+
+    # الإماراتي
     "ae_male": "ar-AE-HamdanNeural",
+    "ae_female": "ar-AE-FatimaNeural",
+
+    # القطري
+    "qa_male": "ar-QA-MoazNeural",
+    "qa_female": "ar-QA-AmalNeural",
+
+    # الكويتي
+    "kw_male": "ar-KW-FahedNeural",
+    "kw_female": "ar-KW-NouraNeural",
+
+    # البحريني
+    "bh_male": "ar-BH-AliNeural",
+    "bh_female": "ar-BH-LailaNeural",
+
+    # العماني
+    "om_male": "ar-OM-AbdullahNeural",
+    "om_female": "ar-OM-AyshaNeural",
+
+    # اليمني
+    "ye_male": "ar-YE-SalehNeural",
+    "ye_female": "ar-YE-MaryamNeural",
+
+    # المغربي
+    "ma_male": "ar-MA-JamalNeural",
+    "ma_female": "ar-MA-MounaNeural",
+
+    # التونسي
+    "tn_male": "ar-TN-HediNeural",
+    "tn_female": "ar-TN-ReemNeural",
+
+    # الجزائري
+    "dz_male": "ar-DZ-IsmaelNeural",
+    "dz_female": "ar-DZ-AminaNeural",
 }
 
 @app.get("/speak")
