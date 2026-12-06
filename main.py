@@ -77,9 +77,28 @@ VOICE_MAP = {
     "dz_female": "ar-DZ-AminaNeural",
 }
 
+DIALECT_HINT = {
+    "jo": "باللهجة الأردنية",
+    "ps": "باللهجة الفلسطينية",
+    "sy": "باللهجة السورية",
+    "lb": "باللهجة اللبنانية",
+    "iq": "باللهجة العراقية",
+    "eg": "باللهجة المصرية",
+    "ae": "باللهجة الإماراتية",
+    "qa": "باللهجة القطرية",
+    "kw": "باللهجة الكويتية",
+    "bh": "باللهجة البحرينية",
+    "om": "باللهجة العمانية",
+    "ye": "باللهجة اليمنية",
+    "ma": "باللهجة المغربية",
+    "tn": "باللهجة التونسية",
+    "dz": "باللهجة الجزائرية",
+    "sa": "باللهجة السعودية",
+}
+
 
 def _random_rate() -> str:
-    val = random.randint(-3, 3)
+    val = random.randint(-3, 2)
     return f"{val:+d}%"
 
 
@@ -98,12 +117,12 @@ def _try_gemini_tts(text: str, voice_key: str) -> io.BytesIO | None:
         from google.genai import types
 
         client = genai.Client(api_key=api_key)
-
-        # اختيار صوت Gemini قريب من الجنس المطلوب في المفتاح
+        prefix = voice_key.split("_")[0].lower() if "_" in voice_key else ""
+        dialect_label = DIALECT_HINT.get(prefix, "باللغة العربية")
         gemini_voice = "Puck" if "female" in voice_key.lower() else "Charon"
 
         prompt = (
-            "اقرأ النص التالي بنبرة معلّق سباقات عربي متحمس وطبيعي، "
+            f"اقرأ النص التالي {dialect_label} بنبرة معلّق سباقات متحمس وطبيعي، "
             "مع وقفات خفيفة وواضحة بين الجمل، وبأسلوب بشري حيّ غير آلي:\n"
             f"{text}"
         )
@@ -149,40 +168,41 @@ async def list_voices():
 async def speak(
     text: str = Query(..., min_length=1),
     voice: str = Query("ar"),
-    engine: str = Query("auto")
+    engine: str = Query("edge")
 ):
     selected_voice = VOICE_MAP.get(
         voice,
         voice if "Neural" in voice else "ar-SA-HamedNeural"
     )
 
-    # 1) محاولة صوت Gemini الأكثر واقعية إذا كان engine=auto أو gemini
-    if engine in ("auto", "gemini"):
+    if engine == "gemini":
         gemini_audio = _try_gemini_tts(text=text, voice_key=voice)
         if gemini_audio is not None:
             return StreamingResponse(gemini_audio, media_type="audio/mpeg")
 
-    # 2) محرك Edge-TTS مع تنويع خفيف في السرعة والنبرة لكسر الرتابة
-    if engine in ("auto", "gemini", "edge"):
-        try:
-            communicate = edge_tts.Communicate(
-                text=text,
-                voice=selected_voice,
-                rate=_random_rate(),
-                pitch=_random_pitch()
-            )
-            audio_buffer = io.BytesIO()
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    audio_buffer.write(chunk["data"])
+    try:
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=selected_voice,
+            rate=_random_rate(),
+            pitch=_random_pitch()
+        )
+        audio_buffer = io.BytesIO()
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_buffer.write(chunk["data"])
 
-            if audio_buffer.tell() > 0:
-                audio_buffer.seek(0)
-                return StreamingResponse(audio_buffer, media_type="audio/mpeg")
-        except Exception:
-            pass
+        if audio_buffer.tell() > 0:
+            audio_buffer.seek(0)
+            return StreamingResponse(audio_buffer, media_type="audio/mpeg")
+    except Exception:
+        pass
 
-    # 3) احتياطي أخير عبر gTTS لضمان عدم توقف الصوت
+    if engine != "gemini":
+        gemini_audio = _try_gemini_tts(text=text, voice_key=voice)
+        if gemini_audio is not None:
+            return StreamingResponse(gemini_audio, media_type="audio/mpeg")
+
     tts = gTTS(text=text, lang="ar")
     fallback_buffer = io.BytesIO()
     tts.write_to_fp(fallback_buffer)
