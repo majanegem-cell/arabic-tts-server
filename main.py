@@ -4,9 +4,10 @@ import os
 import random
 import struct
 import edge_tts
-from gtts import gTTS
+import requests
 from fastapi import FastAPI, Query
 from fastapi.responses import StreamingResponse
+from gtts import gTTS
 
 app = FastAPI(title="Arabic TTS Server")
 
@@ -100,10 +101,6 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
         return None
 
     try:
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=api_key)
         gemini_voice = "Puck" if "female" in voice_key.lower() else "Charon"
         dialect_hint = _get_dialect_hint(voice_key)
 
@@ -113,35 +110,49 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
             f"{text}"
         )
 
-        response = client.models.generate_content(
-            model="gemini-2.5-flash-preview-tts",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                            voice_name=gemini_voice
-                        )
-                    )
-                ),
-            ),
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
         )
 
-        for cand in getattr(response, "candidates", []) or []:
-            content = getattr(cand, "content", None)
-            for part in getattr(content, "parts", []) or []:
-                inline = getattr(part, "inline_data", None)
-                data = getattr(inline, "data", None) if inline else None
-                mime = (getattr(inline, "mime_type", "") or "").lower() if inline else ""
-                if data:
-                    if isinstance(data, str):
-                        raw_bytes = base64.b64decode(data)
-                    else:
-                        raw_bytes = bytes(data)
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt}
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": gemini_voice
+                        }
+                    }
+                },
+            },
+        }
 
-                    print(f"[TTS] Gemini TTS succeeded | voice={gemini_voice} | mime={mime or 'pcm'} | bytes={len(raw_bytes)}", flush=True)
+        resp = requests.post(url, json=payload, timeout=30)
+        if resp.status_code != 200:
+            print(f"[TTS] Gemini REST status {resp.status_code}: {resp.text[:300]}", flush=True)
+            return None
 
+        data_json = resp.json()
+        for cand in data_json.get("candidates") or []:
+            content = cand.get("content") or {}
+            for part in content.get("parts") or []:
+                inline = part.get("inlineData") or part.get("inline_data") or {}
+                b64_data = inline.get("data")
+                mime = (inline.get("mimeType") or inline.get("mime_type") or "").lower()
+                if b64_data:
+                    raw_bytes = base64.b64decode(b64_data) if isinstance(b64_data, str) else bytes(b64_data)
+                    print(
+                        f"[TTS] Gemini TTS succeeded | voice={gemini_voice} | mime={mime or 'pcm'} | bytes={len(raw_bytes)}",
+                        flush=True,
+                    )
                     if "wav" in mime:
                         buf = io.BytesIO(raw_bytes)
                         buf.seek(0)
@@ -153,7 +164,7 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
 
                     return _pcm_to_wav(raw_bytes), "audio/wav"
 
-        print("[TTS] Gemini TTS returned no audio inline_data.", flush=True)
+        print("[TTS] Gemini REST returned no audio inlineData.", flush=True)
     except Exception as exc:
         print(f"[TTS] Gemini TTS error -> falling back: {exc}", flush=True)
 
