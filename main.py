@@ -91,7 +91,7 @@ def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1
 
 def _get_dialect_hint(voice_key: str) -> str:
     prefix = (voice_key or "").split("_")[0].lower()
-    return DIALECT_HINTS.get(prefix, "بالعربية الطبيعية الواضحة والحماسية")
+    return DIALECT_HINTS.get(prefix, "بالعربية الفصحى السلسة والواضحة ذات الطابع الحماسي")
 
 
 def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
@@ -105,8 +105,8 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
         dialect_hint = _get_dialect_hint(voice_key)
 
         prompt = (
-            f"تحدث كـ معلّق سباقات {dialect_hint}، بأسلوب حواري حيّ وقريب للناس جداً "
-            "مع وقفات قصيرة وطبيعية ودون أي قراءة آلية جامدة:\n"
+            f"أنت معلق مباراة كرة قدم مشتعل وحماسي {dialect_hint}. "
+            "انطق العبارة التالية بإيقاع رياضي سريع، حماس عالٍ، ووضوح تام دون قراءة حرفية باردة:\n"
             f"{text}"
         )
 
@@ -197,8 +197,9 @@ async def speak(
     )
 
     try:
-        rate = f"{random.randint(-2, 2):+d}%"
-        pitch = f"{random.randint(-2, 2):+d}Hz"
+        # إيقاع أسرع وحماس أقرب لتعليق المباريات في edge-tts
+        rate = f"{random.randint(4, 9):+d}%"
+        pitch = f"{random.randint(0, 4):+d}Hz"
         communicate = edge_tts.Communicate(
             text=text,
             voice=selected_voice,
@@ -211,7 +212,7 @@ async def speak(
                 audio_buffer.write(chunk["data"])
 
         if audio_buffer.tell() > 0:
-            print(f"[TTS] Using edge-tts fallback | voice={selected_voice}", flush=True)
+            print(f"[TTS] Using edge-tts fallback | voice={selected_voice} | rate={rate} | pitch={pitch}", flush=True)
             audio_buffer.seek(0)
             return StreamingResponse(audio_buffer, media_type="audio/mpeg")
     except Exception as exc:
