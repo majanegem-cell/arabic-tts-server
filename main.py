@@ -1,6 +1,7 @@
 import io
 import os
 import random
+import struct
 import edge_tts
 from gtts import gTTS
 from fastapi import FastAPI, Query
@@ -47,7 +48,35 @@ VOICE_MAP = {
 }
 
 
-def _try_gemini_tts(text: str, voice_key: str) -> io.BytesIO | None:
+def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1, bits_per_sample: int = 16) -> io.BytesIO:
+    byte_rate = sample_rate * num_channels * (bits_per_sample // 8)
+    block_align = num_channels * (bits_per_sample // 8)
+    data_size = len(pcm_data)
+
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,  # PCM
+        num_channels,
+        sample_rate,
+        byte_rate,
+        block_align,
+        bits_per_sample,
+        b"data",
+        data_size,
+    )
+    out = io.BytesIO()
+    out.write(header)
+    out.write(pcm_data)
+    out.seek(0)
+    return out
+
+
+def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         return None
@@ -84,10 +113,25 @@ def _try_gemini_tts(text: str, voice_key: str) -> io.BytesIO | None:
             content = getattr(cand, "content", None)
             for part in getattr(content, "parts", []) or []:
                 inline = getattr(part, "inline_data", None)
-                if inline and getattr(inline, "data", None):
-                    buf = io.BytesIO(inline.data)
-                    buf.seek(0)
-                    return buf
+                data = getattr(inline, "data", None) if inline else None
+                mime = (getattr(inline, "mime_type", "") or "").lower() if inline else ""
+                if data:
+                    if isinstance(data, str):
+                        import base64
+                        raw_bytes = base64.b64decode(data)
+                    else:
+                        raw_bytes = bytes(data)
+
+                    if "wav" in mime:
+                        buf = io.BytesIO(raw_bytes)
+                        buf.seek(0)
+                        return buf, "audio/wav"
+                    if "mp3" in mime or "mpeg" in mime:
+                        buf = io.BytesIO(raw_bytes)
+                        buf.seek(0)
+                        return buf, "audio/mpeg"
+
+                    return _pcm_to_wav(raw_bytes), "audio/wav"
     except Exception:
         return None
 
@@ -109,9 +153,10 @@ async def speak(
     engine: str = Query("gemini")
 ):
     if engine in ("gemini", "auto"):
-        gemini_audio = _try_gemini_tts(text=text, voice_key=voice)
-        if gemini_audio is not None:
-            return StreamingResponse(gemini_audio, media_type="audio/mpeg")
+        gemini_result = _try_gemini_tts(text=text, voice_key=voice)
+        if gemini_result is not None:
+            audio_buf, media_type = gemini_result
+            return StreamingResponse(audio_buf, media_type=media_type)
 
     selected_voice = VOICE_MAP.get(
         voice,
