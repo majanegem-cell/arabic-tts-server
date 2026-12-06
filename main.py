@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 import random
@@ -47,6 +48,17 @@ VOICE_MAP = {
     "dz_female": "ar-DZ-AminaNeural",
 }
 
+DIALECT_HINTS = {
+    "lb": "باللهجة اللبنانية الطبيعية العفوية والحماسية",
+    "jo": "باللهجة الأردنية الطبيعية والواضحة والحماسية",
+    "ps": "باللهجة الفلسطينية الشامية الطبيعية والحماسية",
+    "sy": "باللهجة السورية الطبيعية والحيوية",
+    "eg": "باللهجة المصرية الطبيعية والحيوية",
+    "sa": "باللهجة السعودية الواضحة والحماسية",
+    "ae": "باللهجة الإماراتية الواضحة والحماسية",
+    "iq": "باللهجة العراقية الواضحة والحماسية",
+}
+
 
 def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1, bits_per_sample: int = 16) -> io.BytesIO:
     byte_rate = sample_rate * num_channels * (bits_per_sample // 8)
@@ -60,7 +72,7 @@ def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1
         b"WAVE",
         b"fmt ",
         16,
-        1,  # PCM
+        1,
         num_channels,
         sample_rate,
         byte_rate,
@@ -76,9 +88,15 @@ def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1
     return out
 
 
+def _get_dialect_hint(voice_key: str) -> str:
+    prefix = (voice_key or "").split("_")[0].lower()
+    return DIALECT_HINTS.get(prefix, "بالعربية الطبيعية الواضحة والحماسية")
+
+
 def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
+        print("[TTS] GEMINI_API_KEY is missing in environment.", flush=True)
         return None
 
     try:
@@ -87,10 +105,11 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
 
         client = genai.Client(api_key=api_key)
         gemini_voice = "Puck" if "female" in voice_key.lower() else "Charon"
+        dialect_hint = _get_dialect_hint(voice_key)
 
         prompt = (
-            "تحدث كـ معلّق سباقات عربي حيّ وطبيعي جداً، بنبرة حماسية واقعية "
-            "مع وقفات قصيرة وواضحة، دون أي طابع آلي:\n"
+            f"تحدث كـ معلّق سباقات {dialect_hint}، بأسلوب حواري حيّ وقريب للناس جداً "
+            "مع وقفات قصيرة وطبيعية ودون أي قراءة آلية جامدة:\n"
             f"{text}"
         )
 
@@ -117,10 +136,11 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
                 mime = (getattr(inline, "mime_type", "") or "").lower() if inline else ""
                 if data:
                     if isinstance(data, str):
-                        import base64
                         raw_bytes = base64.b64decode(data)
                     else:
                         raw_bytes = bytes(data)
+
+                    print(f"[TTS] Gemini TTS succeeded | voice={gemini_voice} | mime={mime or 'pcm'} | bytes={len(raw_bytes)}", flush=True)
 
                     if "wav" in mime:
                         buf = io.BytesIO(raw_bytes)
@@ -132,8 +152,10 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
                         return buf, "audio/mpeg"
 
                     return _pcm_to_wav(raw_bytes), "audio/wav"
-    except Exception:
-        return None
+
+        print("[TTS] Gemini TTS returned no audio inline_data.", flush=True)
+    except Exception as exc:
+        print(f"[TTS] Gemini TTS error -> falling back: {exc}", flush=True)
 
     return None
 
@@ -178,13 +200,15 @@ async def speak(
                 audio_buffer.write(chunk["data"])
 
         if audio_buffer.tell() > 0:
+            print(f"[TTS] Using edge-tts fallback | voice={selected_voice}", flush=True)
             audio_buffer.seek(0)
             return StreamingResponse(audio_buffer, media_type="audio/mpeg")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[TTS] edge-tts error -> falling back to gTTS: {exc}", flush=True)
 
     tts = gTTS(text=text, lang="ar")
     fallback_buffer = io.BytesIO()
     tts.write_to_fp(fallback_buffer)
     fallback_buffer.seek(0)
+    print("[TTS] Using gTTS last fallback", flush=True)
     return StreamingResponse(fallback_buffer, media_type="audio/mpeg")
