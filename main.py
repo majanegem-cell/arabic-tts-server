@@ -1,10 +1,12 @@
 import io
+import os
+import random
 import edge_tts
 from gtts import gTTS
 from fastapi import FastAPI, Query
 from fastapi.responses import StreamingResponse
 
-app = FastAPI()
+app = FastAPI(title="Arabic TTS Server")
 
 VOICE_MAP = {
     # الافتراضي والسعودي
@@ -76,26 +78,111 @@ VOICE_MAP = {
 }
 
 
+def _random_rate() -> str:
+    val = random.randint(-3, 3)
+    return f"{val:+d}%"
+
+
+def _random_pitch() -> str:
+    val = random.randint(-2, 3)
+    return f"{val:+d}Hz"
+
+
+def _try_gemini_tts(text: str, voice_key: str) -> io.BytesIO | None:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return None
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=api_key)
+
+        # اختيار صوت Gemini قريب من الجنس المطلوب في المفتاح
+        gemini_voice = "Puck" if "female" in voice_key.lower() else "Charon"
+
+        prompt = (
+            "اقرأ النص التالي بنبرة معلّق سباقات عربي متحمس وطبيعي، "
+            "مع وقفات خفيفة وواضحة بين الجمل، وبأسلوب بشري حيّ غير آلي:\n"
+            f"{text}"
+        )
+
+        response = client.models.generate_content(
+            model="gemini-2.5-flash-preview-tts",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=gemini_voice
+                        )
+                    )
+                ),
+            ),
+        )
+
+        for cand in getattr(response, "candidates", []) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", []) or []:
+                inline = getattr(part, "inline_data", None)
+                if inline and getattr(inline, "data", None):
+                    buf = io.BytesIO(inline.data)
+                    buf.seek(0)
+                    return buf
+    except Exception:
+        return None
+
+    return None
+
+
+@app.get("/voices")
+async def list_voices():
+    return {
+        "count": len(VOICE_MAP),
+        "voices": VOICE_MAP,
+    }
+
+
 @app.get("/speak")
 async def speak(
     text: str = Query(..., min_length=1),
-    voice: str = Query("ar")
+    voice: str = Query("ar"),
+    engine: str = Query("auto")
 ):
-    selected_voice = VOICE_MAP.get(voice, voice if "Neural" in voice else "ar-SA-HamedNeural")
+    selected_voice = VOICE_MAP.get(
+        voice,
+        voice if "Neural" in voice else "ar-SA-HamedNeural"
+    )
 
-    try:
-        communicate = edge_tts.Communicate(text=text, voice=selected_voice, rate="+5%")
-        audio_buffer = io.BytesIO()
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_buffer.write(chunk["data"])
+    # 1) محاولة صوت Gemini الأكثر واقعية إذا كان engine=auto أو gemini
+    if engine in ("auto", "gemini"):
+        gemini_audio = _try_gemini_tts(text=text, voice_key=voice)
+        if gemini_audio is not None:
+            return StreamingResponse(gemini_audio, media_type="audio/mpeg")
 
-        if audio_buffer.tell() > 0:
-            audio_buffer.seek(0)
-            return StreamingResponse(audio_buffer, media_type="audio/mpeg")
-    except Exception:
-        pass
+    # 2) محرك Edge-TTS مع تنويع خفيف في السرعة والنبرة لكسر الرتابة
+    if engine in ("auto", "gemini", "edge"):
+        try:
+            communicate = edge_tts.Communicate(
+                text=text,
+                voice=selected_voice,
+                rate=_random_rate(),
+                pitch=_random_pitch()
+            )
+            audio_buffer = io.BytesIO()
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_buffer.write(chunk["data"])
 
+            if audio_buffer.tell() > 0:
+                audio_buffer.seek(0)
+                return StreamingResponse(audio_buffer, media_type="audio/mpeg")
+        except Exception:
+            pass
+
+    # 3) احتياطي أخير عبر gTTS لضمان عدم توقف الصوت
     tts = gTTS(text=text, lang="ar")
     fallback_buffer = io.BytesIO()
     tts.write_to_fp(fallback_buffer)
