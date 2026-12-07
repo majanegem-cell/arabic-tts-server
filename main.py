@@ -4,9 +4,9 @@ import os
 import random
 import struct
 import edge_tts
-import requests
+import httpx
 from fastapi import FastAPI, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from gtts import gTTS
 
 app = FastAPI(title="Arabic TTS Server")
@@ -94,7 +94,7 @@ def _get_dialect_hint(voice_key: str) -> str:
     return DIALECT_HINTS.get(prefix, "بالعربية الفصحى السلسة والواضحة ذات الطابع الحماسي")
 
 
-def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
+async def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         print("[TTS] GEMINI_API_KEY is missing in environment.", flush=True)
@@ -135,7 +135,9 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
             },
         }
 
-        resp = requests.post(url, json=payload, timeout=30)
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(url, json=payload)
+
         if resp.status_code != 200:
             print(f"[TTS] Gemini REST status {resp.status_code}: {resp.text[:300]}", flush=True)
             return None
@@ -171,6 +173,11 @@ def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
     return None
 
 
+@app.get("/health", response_class=PlainTextResponse)
+async def health():
+    return "ok"
+
+
 @app.get("/voices")
 async def list_voices():
     return {
@@ -186,7 +193,7 @@ async def speak(
     engine: str = Query("gemini")
 ):
     if engine in ("gemini", "auto"):
-        gemini_result = _try_gemini_tts(text=text, voice_key=voice)
+        gemini_result = await _try_gemini_tts(text=text, voice_key=voice)
         if gemini_result is not None:
             audio_buf, media_type = gemini_result
             return StreamingResponse(audio_buf, media_type=media_type)
@@ -197,7 +204,6 @@ async def speak(
     )
 
     try:
-        # إيقاع أسرع وحماس أقرب لتعليق المباريات في edge-tts
         rate = f"{random.randint(4, 9):+d}%"
         pitch = f"{random.randint(0, 4):+d}Hz"
         communicate = edge_tts.Communicate(
