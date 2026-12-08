@@ -11,6 +11,19 @@ from gtts import gTTS
 
 app = FastAPI(title="Arabic TTS Server")
 
+ELEVENLABS_VOICES = {
+    "bella": {
+        "voice_id": "hpp4J3VqNfWAUOO0d1Us",
+        "ar": "بيلا",
+        "en": "Bella",
+    },
+    "بيلا": {
+        "voice_id": "hpp4J3VqNfWAUOO0d1Us",
+        "ar": "بيلا",
+        "en": "Bella",
+    },
+}
+
 VOICE_MAP = {
     "ar": "ar-SA-HamedNeural",
     "male": "ar-SA-HamedNeural",
@@ -92,6 +105,59 @@ def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1
 def _get_dialect_hint(voice_key: str) -> str:
     prefix = (voice_key or "").split("_")[0].lower()
     return DIALECT_HINTS.get(prefix, "بالعربية الفصحى السلسة والواضحة ذات الطابع الحماسي")
+
+
+def _resolve_elevenlabs_voice_id(voice: str) -> str | None:
+    cleaned = (voice or "").strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if lower in ELEVENLABS_VOICES:
+        return ELEVENLABS_VOICES[lower]["voice_id"]
+    if cleaned in ELEVENLABS_VOICES:
+        return ELEVENLABS_VOICES[cleaned]["voice_id"]
+    if cleaned == "hpp4J3VqNfWAUOO0d1Us":
+        return cleaned
+    return None
+
+
+async def _try_elevenlabs_tts(text: str, voice_id: str) -> tuple[io.BytesIO, str] | None:
+    api_key = os.getenv("ELEVENLABS_API_KEY")
+    if not api_key:
+        print("[TTS] ELEVENLABS_API_KEY is missing in environment.", flush=True)
+        return None
+
+    try:
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+        headers = {
+            "xi-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        }
+        payload = {
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+        }
+
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+
+        if resp.status_code != 200:
+            print(f"[TTS] ElevenLabs status {resp.status_code}: {resp.text[:300]}", flush=True)
+            return None
+
+        audio_bytes = resp.content
+        if not audio_bytes:
+            print("[TTS] ElevenLabs returned empty audio.", flush=True)
+            return None
+
+        print(f"[TTS] ElevenLabs TTS succeeded | voice_id={voice_id} | bytes={len(audio_bytes)}", flush=True)
+        buf = io.BytesIO(audio_bytes)
+        buf.seek(0)
+        return buf, "audio/mpeg"
+    except Exception as exc:
+        print(f"[TTS] ElevenLabs TTS error -> falling back: {exc}", flush=True)
+        return None
 
 
 async def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] | None:
@@ -181,6 +247,7 @@ async def health():
 @app.get("/voices")
 async def list_voices():
     return {
+        "elevenlabs_voices": ELEVENLABS_VOICES,
         "count": len(VOICE_MAP),
         "voices": VOICE_MAP,
     }
@@ -190,8 +257,16 @@ async def list_voices():
 async def speak(
     text: str = Query(..., min_length=1),
     voice: str = Query("ar"),
-    engine: str = Query("gemini")
+    engine: str = Query("auto")
 ):
+    resolved_el_id = _resolve_elevenlabs_voice_id(voice)
+    if engine == "elevenlabs" or (engine in ("auto", "gemini") and resolved_el_id is not None):
+        target_id = resolved_el_id or "hpp4J3VqNfWAUOO0d1Us"
+        el_result = await _try_elevenlabs_tts(text=text, voice_id=target_id)
+        if el_result is not None:
+            audio_buf, media_type = el_result
+            return StreamingResponse(audio_buf, media_type=media_type)
+
     if engine in ("gemini", "auto"):
         gemini_result = await _try_gemini_tts(text=text, voice_key=voice)
         if gemini_result is not None:
