@@ -12,15 +12,20 @@ from gtts import gTTS
 app = FastAPI(title="Arabic TTS Server")
 
 ELEVENLABS_VOICES = {
+    "bella_levantine": {
+        "voice_id": "hpp4J3VqNfWAUOO0d1Us",
+        "ar": "بيلا شامية",
+        "en": "Bella Levantine",
+    },
     "bella": {
         "voice_id": "hpp4J3VqNfWAUOO0d1Us",
-        "ar": "بيلا",
-        "en": "Bella",
+        "ar": "بيلا شامية",
+        "en": "Bella Levantine",
     },
-    "بيلا": {
+    "بيلا شامية": {
         "voice_id": "hpp4J3VqNfWAUOO0d1Us",
-        "ar": "بيلا",
-        "en": "Bella",
+        "ar": "بيلا شامية",
+        "en": "Bella Levantine",
     },
 }
 
@@ -28,6 +33,7 @@ VOICE_MAP = {
     "ar": "ar-SA-HamedNeural",
     "male": "ar-SA-HamedNeural",
     "female": "ar-SA-ZariyahNeural",
+    "bella_levantine": "ar-SY-AmanyNeural",
     "sa_male": "ar-SA-HamedNeural",
     "sa_female": "ar-SA-ZariyahNeural",
     "jo_male": "ar-JO-TaimNeural",
