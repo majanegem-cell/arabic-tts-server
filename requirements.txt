@@ -1,5 +1,6 @@
 fastapi
 uvicorn
+httpx
 edge-tts>=7.4.2
 gTTS
 google-genai
