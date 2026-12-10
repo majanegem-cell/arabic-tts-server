@@ -2,6 +2,7 @@ import base64
 import io
 import os
 import random
+import re
 import struct
 import edge_tts
 import httpx
@@ -69,15 +70,42 @@ VOICE_MAP = {
 }
 
 DIALECT_HINTS = {
-    "lb": "باللهجة اللبنانية الطبيعية العفوية والحماسية",
-    "jo": "باللهجة الأردنية الطبيعية والواضحة والحماسية",
-    "ps": "باللهجة الفلسطينية الشامية الطبيعية والحماسية",
-    "sy": "باللهجة السورية الطبيعية والحيوية",
-    "eg": "باللهجة المصرية الطبيعية والحيوية",
-    "sa": "باللهجة السعودية الواضحة والحماسية",
-    "ae": "باللهجة الإماراتية الواضحة والحماسية",
-    "iq": "باللهجة العراقية الواضحة والحماسية",
+    "lb": "باللهجة اللبنانية الطبيعية والواضحة والهادئة",
+    "jo": "باللهجة الأردنية الطبيعية والواضحة والهادئة",
+    "ps": "باللهجة الفلسطينية الشامية الطبيعية والواضحة والهادئة",
+    "sy": "باللهجة السورية الطبيعية والواضحة والهادئة",
+    "eg": "باللهجة المصرية الطبيعية والواضحة والهادئة",
+    "sa": "باللهجة السعودية الواضحة والهادئة",
+    "ae": "باللهجة الإماراتية الواضحة والهادئة",
+    "iq": "باللهجة العراقية الواضحة والهادئة",
 }
+
+
+def _prepare_text_for_speech(raw_text: str) -> str:
+    """
+    ينظف النص ويرتّب الوقفات حتى لا يسرّع المحرك أو يدمج الكلمات معاً.
+    """
+    cleaned = (raw_text or "").strip()
+    if not cleaned:
+        return ""
+
+    # توحيد الفراغات وتنسيق علامات الترقيم لإعطاء نفس واضح
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\s*([،؛,.!?؟])\s*", r"\1 ", cleaned)
+    cleaned = re.sub(r"([،؛,.!?؟])\1+", r"\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    # إذا كانت الجملة طويلة جداً بدون فاصل، أضف فاصلة بعد بضع كلمات لتفادي السرعة المتلاحقة
+    words = cleaned.split(" ")
+    if len(words) >= 9 and "،" not in cleaned and "." not in cleaned and "!" not in cleaned and "؟" not in cleaned:
+        mid = len(words) // 2
+        words[mid - 1] = words[mid - 1] + "،"
+        cleaned = " ".join(words)
+
+    if cleaned[-1] not in ".!؟،؛":
+        cleaned += "."
+
+    return cleaned
 
 
 def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1, bits_per_sample: int = 16) -> io.BytesIO:
@@ -110,7 +138,7 @@ def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, num_channels: int = 1
 
 def _get_dialect_hint(voice_key: str) -> str:
     prefix = (voice_key or "").split("_")[0].lower()
-    return DIALECT_HINTS.get(prefix, "بالعربية الفصحى السلسة والواضحة ذات الطابع الحماسي")
+    return DIALECT_HINTS.get(prefix, "بالعربية الواضحة والهادئة والمريحة")
 
 
 def _resolve_elevenlabs_voice_id(voice: str) -> str | None:
@@ -144,11 +172,11 @@ async def _try_elevenlabs_tts(text: str, voice_id: str) -> tuple[io.BytesIO, str
             "text": text,
             "model_id": "eleven_multilingual_v2",
             "voice_settings": {
-                "stability": 0.72,
+                "stability": 0.78,
                 "similarity_boost": 0.75,
                 "style": 0.05,
                 "use_speaker_boost": True,
-                "speed": 0.9,
+                "speed": 0.88,
             },
         }
 
@@ -184,8 +212,9 @@ async def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] |
         dialect_hint = _get_dialect_hint(voice_key)
 
         prompt = (
-            f"أنت معلق مباراة كرة قدم حيوي وحماسي {dialect_hint}. "
-            "انطق العبارة التالية بإيقاع واضح ومتزن وحماسي مع مخارج حروف واضحة ومريحة دون استعجال أو بتر:\n"
+            f"أنت معلق مباراة محترف وواضح {dialect_hint}. "
+            "انطق العبارة التالية بإيقاع هادئ ومتزن وواضح في كل حرف وكلمة، مع وقفة خفيفة وطبيعية عند الفواصل والنقاط، "
+            "ودون استعجال أو إدغام أو إسقاط أي كلمة:\n"
             f"{text}"
         )
 
@@ -272,16 +301,18 @@ async def speak(
     voice: str = Query("ar"),
     engine: str = Query("auto")
 ):
+    prepared_text = _prepare_text_for_speech(text) or text.strip()
+
     resolved_el_id = _resolve_elevenlabs_voice_id(voice)
     if engine == "elevenlabs" or (engine in ("auto", "gemini") and resolved_el_id is not None):
         target_id = resolved_el_id or "hpp4J3VqNfWAUOO0d1Us"
-        el_result = await _try_elevenlabs_tts(text=text, voice_id=target_id)
+        el_result = await _try_elevenlabs_tts(text=prepared_text, voice_id=target_id)
         if el_result is not None:
             audio_buf, media_type = el_result
             return StreamingResponse(audio_buf, media_type=media_type)
 
     if engine in ("gemini", "auto"):
-        gemini_result = await _try_gemini_tts(text=text, voice_key=voice)
+        gemini_result = await _try_gemini_tts(text=prepared_text, voice_key=voice)
         if gemini_result is not None:
             audio_buf, media_type = gemini_result
             return StreamingResponse(audio_buf, media_type=media_type)
@@ -292,29 +323,5 @@ async def speak(
     )
 
     try:
-        rate = f"{random.randint(-4, 0):+d}%"
-        pitch = f"{random.randint(-2, 1):+d}Hz"
-        communicate = edge_tts.Communicate(
-            text=text,
-            voice=selected_voice,
-            rate=rate,
-            pitch=pitch
-        )
-        audio_buffer = io.BytesIO()
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_buffer.write(chunk["data"])
-
-        if audio_buffer.tell() > 0:
-            print(f"[TTS] Using edge-tts fallback | voice={selected_voice} | rate={rate} | pitch={pitch}", flush=True)
-            audio_buffer.seek(0)
-            return StreamingResponse(audio_buffer, media_type="audio/mpeg")
-    except Exception as exc:
-        print(f"[TTS] edge-tts error -> falling back to gTTS: {exc}", flush=True)
-
-    tts = gTTS(text=text, lang="ar")
-    fallback_buffer = io.BytesIO()
-    tts.write_to_fp(fallback_buffer)
-    fallback_buffer.seek(0)
-    print("[TTS] Using gTTS last fallback", flush=True)
-    return StreamingResponse(fallback_buffer, media_type="audio/mpeg")
+        rate = f"{random.randint(-12, -7):+d}%"
+        pitch
