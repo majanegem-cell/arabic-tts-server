@@ -94,24 +94,27 @@ def _format_number_match(match: re.Match) -> str:
 
 def _prepare_text_for_speech(raw_text: str) -> str:
     """
-    ينظف النص ويرتّب الأرقام والوقفات حتى لا يسرّع المحرك أو يدمج الكلمات والأرقام معاً.
+    ينظف النص ويرتّب الأرقام والوقفات حتى لا يدمج المحرك الكلمات أو يبتلع المقاطع.
     """
     cleaned = (raw_text or "").strip()
     if not cleaned:
         return ""
 
-    # فصل الأرقام عن الكلمات والرموز وإضافة فواصل آلاف للأرقام الكبيرة
+    # إزالة الرموز غير المنطوقة التي قد تربك النطق
+    cleaned = re.sub(r"[\*\#\`\~\^\|\<\>\[\]\{\}\_\\]+", " ", cleaned)
+
+    # فصل الأرقام عن الكلمات وتنسيق الآلاف
     cleaned = re.sub(r"\d+", _format_number_match, cleaned)
 
-    # توحيد الفراغات وتنسيق علامات الترقيم لإعطاء نفس واضح
+    # توحيد الفراغات وعلامات الترقيم
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = re.sub(r"\s*([،؛,.!?؟])\s*", r"\1 ", cleaned)
     cleaned = re.sub(r"([،؛,.!?؟])\1+", r"\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
-    # إذا كانت الجملة طويلة جداً بدون فاصل، أضف فاصلة لتفادي السرعة المتلاحقة
+    # تقسيم الجمل الطويلة قليلاً بفاصلة لالتقاط نفس واضح
     words = cleaned.split(" ")
-    if len(words) >= 8 and "،" not in cleaned and "." not in cleaned and "!" not in cleaned and "؟" not in cleaned:
+    if len(words) >= 7 and "،" not in cleaned and "." not in cleaned and "!" not in cleaned and "؟" not in cleaned:
         mid = len(words) // 2
         words[mid - 1] = words[mid - 1] + "،"
         cleaned = " ".join(words)
@@ -186,11 +189,10 @@ async def _try_elevenlabs_tts(text: str, voice_id: str) -> tuple[io.BytesIO, str
             "text": text,
             "model_id": "eleven_multilingual_v2",
             "voice_settings": {
-                "stability": 0.78,
+                "stability": 0.58,
                 "similarity_boost": 0.75,
-                "style": 0.05,
+                "style": 0.0,
                 "use_speaker_boost": True,
-                "speed": 0.88,
             },
         }
 
