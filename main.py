@@ -177,8 +177,8 @@ async def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] |
         dialect_hint = _get_dialect_hint(voice_key)
 
         prompt = (
-            f"أنت معلق مباراة كرة قدم مشتعل وحماسي {dialect_hint}. "
-            "انطق العبارة التالية بإيقاع رياضي سريع، حماس عالٍ، ووضوح تام دون قراءة حرفية باردة:\n"
+            f"أنت معلق مباراة كرة قدم حيوي وحماسي {dialect_hint}. "
+            "انطق العبارة التالية بإيقاع واضح ومتزن وحماسي مع مخارج حروف واضحة ومريحة دون استعجال أو بتر:\n"
             f"{text}"
         )
 
@@ -285,8 +285,8 @@ async def speak(
     )
 
     try:
-        rate = f"{random.randint(4, 9):+d}%"
-        pitch = f"{random.randint(0, 4):+d}Hz"
+        rate = f"{random.randint(-4, 0):+d}%"
+        pitch = f"{random.randint(-2, 1):+d}Hz"
         communicate = edge_tts.Communicate(
             text=text,
             voice=selected_voice,
