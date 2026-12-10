@@ -81,13 +81,27 @@ DIALECT_HINTS = {
 }
 
 
+def _format_number_match(match: re.Match) -> str:
+    digits = match.group(0)
+    try:
+        val = int(digits)
+        if val >= 1000:
+            return f" {val:,} "
+        return f" {val} "
+    except ValueError:
+        return f" {digits} "
+
+
 def _prepare_text_for_speech(raw_text: str) -> str:
     """
-    ينظف النص ويرتّب الوقفات حتى لا يسرّع المحرك أو يدمج الكلمات معاً.
+    ينظف النص ويرتّب الأرقام والوقفات حتى لا يسرّع المحرك أو يدمج الكلمات والأرقام معاً.
     """
     cleaned = (raw_text or "").strip()
     if not cleaned:
         return ""
+
+    # فصل الأرقام عن الكلمات والرموز وإضافة فواصل آلاف للأرقام الكبيرة
+    cleaned = re.sub(r"\d+", _format_number_match, cleaned)
 
     # توحيد الفراغات وتنسيق علامات الترقيم لإعطاء نفس واضح
     cleaned = re.sub(r"\s+", " ", cleaned)
@@ -95,9 +109,9 @@ def _prepare_text_for_speech(raw_text: str) -> str:
     cleaned = re.sub(r"([،؛,.!?؟])\1+", r"\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
-    # إذا كانت الجملة طويلة جداً بدون فاصل، أضف فاصلة بعد بضع كلمات لتفادي السرعة المتلاحقة
+    # إذا كانت الجملة طويلة جداً بدون فاصل، أضف فاصلة لتفادي السرعة المتلاحقة
     words = cleaned.split(" ")
-    if len(words) >= 9 and "،" not in cleaned and "." not in cleaned and "!" not in cleaned and "؟" not in cleaned:
+    if len(words) >= 8 and "،" not in cleaned and "." not in cleaned and "!" not in cleaned and "؟" not in cleaned:
         mid = len(words) // 2
         words[mid - 1] = words[mid - 1] + "،"
         cleaned = " ".join(words)
@@ -213,8 +227,8 @@ async def _try_gemini_tts(text: str, voice_key: str) -> tuple[io.BytesIO, str] |
 
         prompt = (
             f"أنت معلق مباراة محترف وواضح {dialect_hint}. "
-            "انطق العبارة التالية بإيقاع هادئ ومتزن وواضح في كل حرف وكلمة، مع وقفة خفيفة وطبيعية عند الفواصل والنقاط، "
-            "ودون استعجال أو إدغام أو إسقاط أي كلمة:\n"
+            "انطق العبارة التالية بإيقاع هادئ ومتزن وواضح في كل حرف وكلمة ورقم، "
+            "وانطق الأرقام بوضوح وتمهل مع وقفة خفيفة بعد الفواصل والنقاط ودون استعجال:\n"
             f"{text}"
         )
 
@@ -324,4 +338,28 @@ async def speak(
 
     try:
         rate = f"{random.randint(-12, -7):+d}%"
-        pitch
+        pitch = f"{random.randint(-2, 0):+d}Hz"
+        communicate = edge_tts.Communicate(
+            text=prepared_text,
+            voice=selected_voice,
+            rate=rate,
+            pitch=pitch
+        )
+        audio_buffer = io.BytesIO()
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_buffer.write(chunk["data"])
+
+        if audio_buffer.tell() > 0:
+            print(f"[TTS] Using edge-tts fallback | voice={selected_voice} | rate={rate} | pitch={pitch}", flush=True)
+            audio_buffer.seek(0)
+            return StreamingResponse(audio_buffer, media_type="audio/mpeg")
+    except Exception as exc:
+        print(f"[TTS] edge-tts error -> falling back to gTTS: {exc}", flush=True)
+
+    tts = gTTS(text=prepared_text, lang="ar")
+    fallback_buffer = io.BytesIO()
+    tts.write_to_fp(fallback_buffer)
+    fallback_buffer.seek(0)
+    print("[TTS] Using gTTS last fallback", flush=True)
+    return StreamingResponse(fallback_buffer, media_type="audio/mpeg")
