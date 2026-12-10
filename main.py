@@ -144,7 +144,7 @@ async def _try_elevenlabs_tts(text: str, voice_id: str) -> tuple[io.BytesIO, str
             "text": text,  # النص الذي سيُقرأ صوتياً
             "model_id": "eleven_multilingual_v2",  # نموذج متعدد اللغات يدعم العربية بنبرة طبيعية
             "voice_settings": {
-                "stability": 0.65,  # ثبات النبرة والهدوء (0.0 متقلب وسريع، 1.0 ثابت وهادئ)
+                "stability": 1.65,  # ثبات النبرة والهدوء (0.0 متقلب وسريع، 1.0 ثابت وهادئ)
                 "similarity_boost": 0.75,  # التطابق مع الصوت الأصلي (0.0 حر، 1.0 مطابق جداً للأصل)
                 "style": 0.25,  # مستوى المبالغة التعبيرية (0.0 طبيعي ومباشر، 1.0 مبالغ فيه)
                 "use_speaker_boost": True,  # تعزيز وضوح المتحدث وبروز الصوت
